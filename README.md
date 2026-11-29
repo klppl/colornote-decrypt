@@ -32,10 +32,10 @@ The database is in the app's data directory, for example in a rooted dump:
 `data/data/com.socialnmobile.dictapps.notepad.color.note/databases/colornote.db`
 
 ```sh
-python decrypt_note.py colornote.db              # all locked notes -> ./decrypted/
-python decrypt_note.py colornote.db -o notes/    # choose the output folder
-python decrypt_note.py colornote.db -o -         # print to the terminal
-python decrypt_note.py colornote.db --id 123     # just one note
+python colornote-decrypt.py colornote.db              # all locked notes -> ./decrypted/
+python colornote-decrypt.py colornote.db -o notes/    # choose the output folder
+python colornote-decrypt.py colornote.db -o -         # print to the terminal
+python colornote-decrypt.py colornote.db --id 123     # just one note
 ```
 
 The script won't overwrite existing files unless you pass `--force`. If a note fails to decrypt, the script reports it and moves on to the next one.
