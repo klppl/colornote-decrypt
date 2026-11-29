@@ -2,11 +2,20 @@
 
 [![License: Lagom](https://img.shields.io/badge/license-lagom-9E2B25)](https://klppl.github.io/lagom-license/)
 
-Recover locked notes from a ColorNote (Android) database backup.
+Recover locked notes from a [ColorNote](https://play.google.com/store/apps/details?id=com.socialnmobile.dictapps.notepad.color.note&hl=en) (Android) database backup.
 
 ## Why
 
-ColorNote's "locked" notes (`encrypted = 1` in the database) aren't protected by your password. They are encrypted with a fixed password and salt that are the same in every copy of the app. If you have the `colornote.db` file, you can read those notes without the app or your password. That helps when the app, the phone or the password is gone.
+ColorNote's feature list promises:
+
+> **Locking notes**
+> Lock a note with a master password. Nobody will be able to access it without the master password. Even you cannot open it if you forget the master password.
+
+Nobody, except anyone with this script. Your master password isn't used to encrypt the note at all. Locked notes (`encrypted = 1` in the database) are encrypted with a password and salt that are hardcoded into the app and the same on every install: `ColorNote Password` and `ColorNote Fixed Salt`. The master password only decides whether the app shows you the note.
+
+ColorNote has more than 100 million downloads on Google Play and a 4.9-star rating from almost 4 million reviews (November 2026). That's a lot of people who believe their locked notes are private.
+
+On the bright side, if you've lost the app, the phone or the password, you can still get your notes back as long as you have `colornote.db`.
 
 ## How it works
 
@@ -20,7 +29,7 @@ ColorNote's "locked" notes (`encrypted = 1` in the database) aren't protected by
 Requires Python 3.9+ and `cryptography` (`pip install cryptography`).
 
 The database is in the app's data directory, for example in a rooted dump:
-`data/data/com.socialmobile.dictapps.notepad.color.note/databases/colornote.db`
+`data/data/com.socialnmobile.dictapps.notepad.color.note/databases/colornote.db`
 
 ```sh
 python decrypt_note.py colornote.db              # all locked notes -> ./decrypted/
