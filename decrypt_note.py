@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decrypt ColorNote notes with encryption mode 1.
+"""Decrypt every ColorNote note with encryption mode 1.
 
 ColorNote uses a fixed password and salt for rows where encrypted = 1.
 The key derivation uses PKCS#12 SHA-256 KDF.
@@ -12,6 +12,7 @@ import argparse
 import base64
 import hashlib
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -119,44 +120,38 @@ def decrypt_locked_note(encoded_note: str) -> str:
         raise DecryptionError("decrypted bytes are not valid UTF-8") from exc
 
 
-def load_note(database: Path, note_id: int) -> sqlite3.Row:
-    """Read a note row from the database in read-only mode."""
+def load_encrypted_notes(database: Path, note_id: int | None = None) -> list[sqlite3.Row]:
+    """Read all mode-1 encrypted notes (optionally one _id) in read-only mode."""
     if not database.is_file():
         raise DecryptionError(f"database does not exist: {database}")
 
+    query = "SELECT _id, title, note FROM notes WHERE encrypted = 1"
+    params: tuple = ()
+    if note_id is not None:
+        query += " AND _id = ?"
+        params = (note_id,)
+
     try:
-        # Open database in read-only mode to prevent modifications
         database_uri = f"{database.resolve().as_uri()}?mode=ro"
         connection = sqlite3.connect(database_uri, uri=True)
         connection.row_factory = sqlite3.Row
         try:
-            row = connection.execute(
-                "SELECT _id, title, encrypted, note FROM notes WHERE _id = ?",
-                (note_id,),
-            ).fetchone()
+            return connection.execute(query + " ORDER BY _id", params).fetchall()
         finally:
             connection.close()
     except sqlite3.Error as exc:
         raise DecryptionError(f"could not read ColorNote database: {exc}") from exc
 
-    if row is None:
-        raise DecryptionError(f"no note has _id={note_id}")
-    return row
+
+def output_filename(row: sqlite3.Row) -> str:
+    """Build a safe file name like '12_My title.txt'."""
+    title = re.sub(r"[^\w\- ]+", "_", row["title"] or "").strip(" _")[:60]
+    return f"{row['_id']}_{title}.txt" if title else f"{row['_id']}.txt"
 
 
-def write_plaintext(plaintext: str, output: str, force: bool) -> None:
-    """Write decrypted text to a file or stdout."""
-    if output == "-":
-        sys.stdout.write(plaintext)
-        if plaintext and not plaintext.endswith("\n"):
-            sys.stdout.write("\n")
-        return
-
+def write_file(destination: Path, plaintext: str, force: bool) -> None:
     try:
-        destination = Path(output)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        mode = "w" if force else "x"
-        with destination.open(mode, encoding="utf-8", newline="") as stream:
+        with destination.open("w" if force else "x", encoding="utf-8", newline="") as stream:
             stream.write(plaintext)
         if os.name == "posix":
             destination.chmod(0o600)
@@ -170,43 +165,57 @@ def write_plaintext(plaintext: str, output: str, force: bool) -> None:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Decrypt ColorNote notes with encryption mode 1."
+        description="Decrypt all ColorNote notes with encryption mode 1."
     )
     parser.add_argument("database", type=Path, help="path to colornote.db file")
-    parser.add_argument("--id", type=int, required=True, help="note _id in notes table")
     parser.add_argument(
         "--output",
         "-o",
-        required=True,
-        help="output file path, or '-' for stdout",
+        default="decrypted",
+        help="output directory (default: ./decrypted), or '-' for stdout",
     )
+    parser.add_argument("--id", type=int, help="only decrypt the note with this _id")
     parser.add_argument(
-        "--force", action="store_true", help="overwrite existing output file"
+        "--force", action="store_true", help="overwrite existing output files"
     )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    try:
-        row = load_note(args.database, args.id)
-        if row["encrypted"] != 1:
-            raise DecryptionError(
-                f"notes._id={args.id} has encrypted={row['encrypted']}, not mode 1"
-            )
+    to_stdout = args.output == "-"
 
-        plaintext = decrypt_locked_note(row["note"])
-        write_plaintext(plaintext, args.output, args.force)
-    except DecryptionError as exc:
+    try:
+        rows = load_encrypted_notes(args.database, args.id)
+        if not rows:
+            which = f"_id={args.id} with encrypted=1" if args.id is not None else "notes with encrypted=1"
+            raise DecryptionError(f"no {which} found")
+        out_dir = Path(args.output)
+        if not to_stdout:
+            out_dir.mkdir(parents=True, exist_ok=True)
+    except (DecryptionError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    destination = "stdout" if args.output == "-" else str(Path(args.output).resolve())
-    print(
-        f"decrypted _id={row['_id']} title={row['title']!r} to {destination}",
-        file=sys.stderr,
-    )
-    return 0
+    failures = 0
+    for row in rows:
+        label = f"_id={row['_id']} title={row['title']!r}"
+        try:
+            plaintext = decrypt_locked_note(row["note"] or "")
+            if to_stdout:
+                sys.stdout.write(f"===== {label} =====\n{plaintext}")
+                if not plaintext.endswith("\n"):
+                    sys.stdout.write("\n")
+                continue
+            destination = out_dir / output_filename(row)
+            write_file(destination, plaintext, args.force)
+            print(f"decrypted {label} -> {destination}", file=sys.stderr)
+        except DecryptionError as exc:
+            failures += 1
+            print(f"error: {label}: {exc}", file=sys.stderr)
+
+    print(f"{len(rows) - failures}/{len(rows)} notes decrypted", file=sys.stderr)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

@@ -2,49 +2,31 @@
 
 [![License: Lagom](https://img.shields.io/badge/license-lagom-9E2B25)](https://klppl.github.io/lagom-license/)
 
-This tool decrypts notes with encryption mode 1 from a ColorNote database (`colornote.db`).
+Recover locked notes from a ColorNote (Android) database backup.
 
-## Find the Database and Note ID
+## Why
 
-1. Find the `colornote.db` file in the device backup:
-   ```text
-   Dump\data\data\com.socialmobile.dictapps.notepad.color.note\databases\colornote.db
-   ```
-2. Open `colornote.db` in an SQLite viewer.
-3. Open the `notes` table.
-4. Find the note with `encrypted = 1`.
-5. Record the value of `_id`.
+ColorNote's "locked" notes (`encrypted = 1` in the database) aren't protected by your password. They are encrypted with a fixed password and salt that are the same in every copy of the app. If you have the `colornote.db` file, you can read those notes without the app or your password. That helps when the app, the phone or the password is gone.
+
+## How it works
+
+1. Opens `colornote.db` read-only and selects every row in `notes` where `encrypted = 1`.
+2. Derives the AES key with the PKCS#12 KDF (SHA-256, 20 iterations) from the password `ColorNote Password` and the salt `ColorNote Fixed Salt`.
+3. Base64-decodes the `note` column and decrypts it with AES-256-CBC (zero IV, PKCS#7 padding).
+4. Writes each note to its own file, `<_id>_<title>.txt`, readable only by you.
 
 ## Usage
 
-Run the script:
+Requires Python 3.9+ and `cryptography` (`pip install cryptography`).
+
+The database is in the app's data directory, for example in a rooted dump:
+`data/data/com.socialmobile.dictapps.notepad.color.note/databases/colornote.db`
 
 ```sh
-python decrypt_note.py <database> --id <ID> --output <OUTPUT> [OPTIONS]
+python decrypt_note.py colornote.db              # all locked notes -> ./decrypted/
+python decrypt_note.py colornote.db -o notes/    # choose the output folder
+python decrypt_note.py colornote.db -o -         # print to the terminal
+python decrypt_note.py colornote.db --id 123     # just one note
 ```
 
-### Parameters
-
-| Parameter | Description |
-| --- | --- |
-| `database` | Path to `colornote.db`. The script opens this file in read-only mode. |
-| `--id` | **Required.** The `_id` of the note. |
-| `-o`, `--output` | **Required.** Path to the output file, or `-` to write to stdout. |
-| `--force` | **Optional.** Overwrite an existing output file. |
-
-### Examples
-
-- Decrypt a note to a file:
-  ```sh
-  python decrypt_note.py colornote.db --id 123 --output decrypted_note.txt
-  ```
-
-- Write decrypted text to stdout:
-  ```sh
-  python decrypt_note.py colornote.db --id 123 --output -
-  ```
-
-- Overwrite an existing output file:
-  ```sh
-  python decrypt_note.py colornote.db --id 123 --output decrypted_note.txt --force
-  ```
+The script won't overwrite existing files unless you pass `--force`. If a note fails to decrypt, the script reports it and moves on to the next one.
